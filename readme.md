@@ -1,25 +1,31 @@
-# Template `README.md` pour les dépôts d’infrastructure
-
-## Prompt IA
-
-Tu es un ingénieur SRE senior garant du respect des bonnes pratiques de l’industrie. Ta mission est de rédiger le fichier `README.md` du projet en restant concis, clair et professionnel dans tes explications.
-
-Ci-dessous se trouve un template Markdown du `README.md`. Les commentaires entre crochets `[]` sont des instructions destinées à ton persona et ne doivent jamais apparaître dans le résultat final.
-
-Ta réponse doit contenir uniquement le résultat final, sans texte supplémentaire ni explication.
-
-Informations à prendre en compte :
-
-* [INSÉRER LES INFORMATIONS]
-
-````markdown
-# Infrastructure - <nom>
+# Infrastructure - NetBox
 
 ![Bannière Loutik](https://raw.githubusercontent.com/loutik/design-assets/main/banniere_loutik.png)
 
+## Ressources
+
+- [Procédure de déploiement NetBox (Documentation Loutik)](https://docs.loutik.fr/infrastructure/ipma/procedures/deploiement-netbox-docker-compose/)
+- [Dépôt officiel (`netbox-community/netbox-docker`)](https://github.com/netbox-community/netbox-docker)
+- [Wiki officiel de Netbox](https://github.com/netbox-community/netbox-docker/wiki)
+
+-----
+
+## Sommaire
+
+- [Ressources](#ressources)
+- [Contexte](#contexte)
+- [Structure du dépôt](#structure-du-dépôt)
+- [Utilisation de NetBox](#utilisation-de-netbox)
+- [Bonnes pratiques et sécurité](#bonnes-pratiques-et-sécurité)
+- [Mainteneurs](#-mainteneurs)
+
+-----
+
 ## Contexte
 
-[Présenter le contexte du dépôt, les objectifs du projet ainsi que la problématique résolue.]
+Ce dépôt centralise la configuration et le déploiement de **NetBox** en tant que *Source of Truth* (IPAM / DCIM) pour l'infrastructure Loutik.
+
+Il repose sur une stack **Docker Compose** composée de NetBox, de son worker RQ, de deux instances **Valkey** (file de tâches et cache) et d'un reverse proxy **Nginx** (terminaison TLS). La persistance repose sur une base de données **PostgreSQL** externe et l'authentification est déléguée à **Authentik** via OIDC.
 
 -----
 
@@ -28,44 +34,111 @@ Informations à prendre en compte :
 L’organisation du dépôt suit la logique suivante :
 
 ```text
-[Génération de l’arborescence du projet avec les dossiers et fichiers importants]
+infrastructure-netbox/
+├── .github/
+│   ├── pull_request_template.md
+│   └── workflows/
+│       └── fuseline.yml
+├── configuration/
+│   ├── ldap/
+│   │   ├── extra.py
+│   │   └── ldap_config.py
+│   ├── configuration.py
+│   ├── extra.py
+│   ├── logging.py
+│   └── plugins.py
+├── env/
+│   ├── netbox.env
+│   ├── redis-cache.env
+│   └── redis.env
+├── nginx/
+│   └── nginx.conf
+├── bootstrap.sh
+├── docker-compose.yml
+├── LICENSE.md
+└── readme.md
 ```
 
-- **`[<chemin>/]`** : [Description de l’utilité du dossier]
-- **`[<chemin>/<nom.extension>]`** : [Description de l’utilité du fichier]
+- **`.github/`** : Modèle de Pull Request et workflows CI/CD GitHub Actions.
+- **`configuration/`** : Fichiers de configuration Python de NetBox (paramètres globaux, plugins, journalisation et configuration LDAP).
+- **`env/`** : Modèles de variables d'environnement pour NetBox (`netbox.env`) et les deux instances Valkey (`redis.env`, `redis-cache.env`).
+- **`nginx/`** : Configuration du reverse proxy Nginx (`nginx.conf`) et répertoire d'accueil des certificats TLS.
+- **`bootstrap.sh`** : Script d'initialisation de l'environnement de déploiement.
+- **`docker-compose.yml`** : Définition de l'ensemble des services conteneurisés, healthchecks, volumes et limites de ressources.
 
 -----
 
-## Utilisation de [nom]
+## Utilisation de NetBox
 
-### 1. Cloner le dépôt localement
+### 1. Récupération du dépôt
 
-```bash
-git clone [URL du dépôt]
-cd [Nom du dépôt]
-```
-
-### 2. [Action à réaliser]
-
-[Description de l’action]
+#### 1.1. Méthode avec Curl (Recommandé en **production**)
 
 ```bash
-[Exemple de commande]
+sudo mkdir -p /opt/netbox
+cd /opt/netbox
+sudo curl -LO https://github.com/loutik/infrastructure-netbox/archive/refs/heads/main.zip
+sudo unzip main.zip
+sudo mv infrastructure-netbox-main/* infrastructure-netbox-main/.[!.]* . 2>/dev/null || true
+sudo rm -rf infrastructure-netbox-main main.zip
 ```
 
-### 3. [Action suivante]
+- `curl -LO` : Télécharge l'archive en suivant les redirections HTTP de GitHub (`-L`) tout en conservant le nom de fichier `main.zip` (`-O`).
+- `unzip main.zip` : Décompresse le dépôt (nécessite le paquet `unzip`).
+- `mv ...` : Remonte l'ensemble des fichiers (`docker-compose.yml`, `env/`, `configuration/`, `nginx/`) directement dans `/opt/netbox`.
 
-[Ajouter autant d’étapes que nécessaire]
+#### 1.2. Méthode avec Git
+
+```bash
+git clone https://github.com/loutik/infrastructure-netbox.git /opt/netbox
+cd /opt/netbox
+```
+
+### 2. Configurer les variables d'environnement
+
+Renseigner les secrets et paramètres d'infrastructure (PostgreSQL, mots de passe Valkey, `SECRET_KEY`, `API_TOKEN_PEPPER_1` et identifiants OIDC Authentik) dans les fichiers du dossier `env/` :
+
+```bash
+sudoedit env/redis.env
+sudoedit env/redis-cache.env
+sudoedit env/netbox.env
+```
+
+### 3. Préparer les certificats TLS Nginx
+
+Générer ou déposer les certificats PEM dans `nginx/` **avant** le premier démarrage afin d'éviter que Docker ne crée des dossiers vides à la place des fichiers :
+
+```bash
+sudo openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+  -keyout nginx/nginx-selfsigned.key \
+  -out nginx/nginx-selfsigned.crt \
+  -subj "/CN=ipma.infra.loutik.fr"
+
+sudo chmod 644 nginx/nginx-selfsigned.crt
+sudo chmod 600 nginx/nginx-selfsigned.key
+```
+
+### 4. Démarrer et valider la stack
+
+Lancer les services en arrière-plan et vérifier que l'ensemble des conteneurs passe en état `healthy` :
+
+```bash
+sudo docker compose up -d
+sudo docker compose ps
+```
 
 -----
 
-## Bonnes pratiques et sécurité
+## Bonnes pratiques
 
-1. **[Nom de la bonne pratique]** : [Description]
-2. **[Nom de la bonne pratique]** : [Description]
+1. **Gestion des secrets** : Ne jamais commiter de mots de passe, clés privées TLS, `SECRET_KEY`, `API_TOKEN_PEPPER_1` ou `SOCIAL_AUTH_OIDC_SECRET` en clair dans le dépôt.
+2. **Contrôle des flux (ACLs)** : Vérifier l'ouverture du port `5432/TCP` vers PostgreSQL (pare-feu OPNsense et `pg_hba.conf`) avant le premier lancement afin d'éviter l'échec du healthcheck NetBox.
+3. **Paramétrage noyau Valkey** : Activer le *memory overcommit* sur l'hôte pour garantir la fiabilité de la persistance AOF/RDB de Valkey.
+4. **Permissions TLS** : Restreindre strictement la lecture de la clé privée Nginx (`chmod 600`).
 
 ```bash
-[Commande à exécuter si nécessaire]
+echo "vm.overcommit_memory = 1" | sudo tee /etc/sysctl.d/99-valkey.conf
+sudo sysctl -p /etc/sysctl.d/99-valkey.conf
 ```
 
 -----
@@ -78,6 +151,5 @@ cd [Nom du dépôt]
 
 <div align="center">
 <br>
-<small><i>Dernière mise à jour : [jour mois année — Exemple : 15 avril 2026]</i></small>
+<small><i>Dernière mise à jour : 28 décembre 2026</i></small>
 </div>
-````
