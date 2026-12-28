@@ -1,7 +1,7 @@
 services:
   # NetBox
   netbox: &netbox
-    image: docker.io/netboxcommunity/netbox:v4.6-5.0.2
+    image: docker.io/netboxcommunity/netbox:v4.6-5.0.2 # https://github.com/netbox-community/netbox/releases
     depends_on:
       - redis
       - redis-cache
@@ -66,7 +66,7 @@ services:
     restart: unless-stopped
   
   redis-cache:
-    image: docker.io/valkey/valkey:9.1-alpine
+    image: docker.io/valkey/valkey:9.1-alpine # https://github.com/valkey-io/valkey/releases
     command:
       - sh
       - -c # this is to evaluate the $REDIS_PASSWORD from the env
@@ -83,7 +83,7 @@ services:
 
   # Nginx
   nginx:
-    image: docker.io/library/nginx:alpine
+    image: docker.io/library/nginx:alpine # https://github.com/nginx/nginx/releases
     depends_on:
       netbox:
         condition: service_healthy
