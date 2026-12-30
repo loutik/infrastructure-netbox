@@ -25,7 +25,7 @@
 
 Ce dépôt centralise la configuration et le déploiement de **NetBox** en tant que *Source of Truth* (IPAM / DCIM) pour l'infrastructure Loutik.
 
-Il repose sur une stack **Docker Compose** composée de NetBox, de son worker RQ, de deux instances **Valkey** (file de tâches et cache) et d'un reverse proxy **Nginx** (terminaison TLS). La persistance repose sur une base de données **PostgreSQL** externe et l'authentification est déléguée à **Authentik** via OIDC.
+Il repose sur une stack **Docker Compose** composée de NetBox, de son worker RQ, de deux instances **Valkey** (file de tâches et cache) et d'un reverse proxy **Caddy** (terminaison TLS via l'ACME interne). La persistance repose sur une base de données **PostgreSQL** externe et l'authentification est déléguée à **Authentik** via OIDC.
 
 -----
 
@@ -51,8 +51,8 @@ infrastructure-netbox/
 │   ├── netbox.env
 │   ├── redis-cache.env
 │   └── redis.env
-├── nginx/
-│   └── nginx.conf
+├── caddy/
+│   └── Caddyfile
 ├── bootstrap.sh
 ├── docker-compose.yml
 ├── LICENSE.md
@@ -62,7 +62,7 @@ infrastructure-netbox/
 - **`.github/`** : Modèle de Pull Request et workflows CI/CD GitHub Actions.
 - **`configuration/`** : Fichiers de configuration Python de NetBox (paramètres globaux, plugins, journalisation et configuration LDAP).
 - **`env/`** : Modèles de variables d'environnement pour NetBox (`netbox.env`) et les deux instances Valkey (`redis.env`, `redis-cache.env`).
-- **`nginx/`** : Configuration du reverse proxy Nginx (`nginx.conf`) et répertoire d'accueil des certificats TLS.
+- **`caddy/`** : Configuration du reverse proxy Caddy (`Caddyfile`), qui obtient et renouvelle le certificat TLS auprès de l'ACME interne.
 - **`bootstrap.sh`** : Script d'initialisation de l'environnement de déploiement.
 - **`docker-compose.yml`** : Définition de l'ensemble des services conteneurisés, healthchecks, volumes et limites de ressources.
 
@@ -85,7 +85,7 @@ sudo rm -rf infrastructure-netbox-main main.zip
 
 - `curl -LO` : Télécharge l'archive en suivant les redirections HTTP de GitHub (`-L`) tout en conservant le nom de fichier `main.zip` (`-O`).
 - `unzip main.zip` : Décompresse le dépôt (nécessite le paquet `unzip`).
-- `mv ...` : Remonte l'ensemble des fichiers (`docker-compose.yml`, `env/`, `configuration/`, `nginx/`) directement dans `/opt/netbox`.
+- `mv ...` : Remonte l'ensemble des fichiers (`docker-compose.yml`, `env/`, `configuration/`, `caddy/`) directement dans `/opt/netbox`.
 
 #### 1.2. Méthode avec Git
 
@@ -104,19 +104,16 @@ sudoedit env/redis-cache.env
 sudoedit env/netbox.env
 ```
 
-### 3. Préparer les certificats TLS Nginx
+### 3. Préparer l'autorité de certification de Caddy
 
-Générer ou déposer les certificats PEM dans `nginx/` **avant** le premier démarrage afin d'éviter que Docker ne crée des dossiers vides à la place des fichiers :
+Le `Caddyfile` demande le certificat du site `ipam.infra.loutik.fr` à l'autorité ACME interne (`https://ca.infra.loutik.fr/acme/acme/directory`). Avant le premier démarrage, installer le certificat racine de cette autorité à l'emplacement monté par Docker Compose :
 
 ```bash
-sudo openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
-  -keyout nginx/nginx-selfsigned.key \
-  -out nginx/nginx-selfsigned.crt \
-  -subj "/CN=ipma.infra.loutik.fr"
-
-sudo chmod 644 nginx/nginx-selfsigned.crt
-sudo chmod 600 nginx/nginx-selfsigned.key
+sudo install -m 644 /chemin/vers/root_ca_loutik.crt \
+  /usr/local/share/ca-certificates/root_ca_loutik.crt
 ```
+
+Le fichier doit être lisible par le conteneur Caddy. Vérifier également que ce dernier peut joindre l'ACME interne. Caddy obtient et renouvelle automatiquement le certificat du site ; ses données TLS sont conservées dans le volume Docker `caddy-data`.
 
 ### 4. Démarrer et valider la stack
 
@@ -134,7 +131,7 @@ sudo docker compose ps
 1. **Gestion des secrets** : Ne jamais commiter de mots de passe, clés privées TLS, `SECRET_KEY`, `API_TOKEN_PEPPER_1` ou `SOCIAL_AUTH_OIDC_SECRET` en clair dans le dépôt.
 2. **Contrôle des flux (ACLs)** : Vérifier l'ouverture du port `5432/TCP` vers PostgreSQL (pare-feu OPNsense et `pg_hba.conf`) avant le premier lancement afin d'éviter l'échec du healthcheck NetBox.
 3. **Paramétrage noyau Valkey** : Activer le *memory overcommit* sur l'hôte pour garantir la fiabilité de la persistance AOF/RDB de Valkey.
-4. **Permissions TLS** : Restreindre strictement la lecture de la clé privée Nginx (`chmod 600`).
+4. **Données TLS** : Préserver le volume Docker `caddy-data` lors des sauvegardes et migrations ; il contient les certificats et clés privées gérés par Caddy.
 
 ```bash
 echo "vm.overcommit_memory = 1" | sudo tee /etc/sysctl.d/99-valkey.conf

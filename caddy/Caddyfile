@@ -1,0 +1,7 @@
+ipam.infra.loutik.fr {
+    tls {
+        ca https://ca.infra.loutik.fr/acme/acme/directory
+        ca_root /etc/caddy/root_ca_loutik.crt
+    }
+    reverse_proxy netbox:8080
+}
